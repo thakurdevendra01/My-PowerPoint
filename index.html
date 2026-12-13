@@ -969,12 +969,7 @@
     </div>
     <div id="pm"><div class="ui" id="pu"></div></div>
     <div id="toast"></div>
-    <input
-      type="file"
-      id="imp"
-      accept=".json,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-      hidden
-    /><input
+    <input type="file" id="imp" accept=".json,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden /><input
       type="file"
       id="img"
       accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -69058,215 +69053,132 @@
         const readXml = async (path) => {
           const z = zip.file(path);
           if (!z) return null;
-          return new DOMParser().parseFromString(
-            await z.async("text"),
-            "application/xml"
-          );
+          return new DOMParser().parseFromString(await z.async("text"), "application/xml");
         };
         const emu = (v) => (Number(v) || 0) / 9525;
-        const attr = (node, name) => (node ? node.getAttribute(name) : null);
+        const attr = (node, name) => node ? node.getAttribute(name) : null;
         const colorOf = (node, fallback) => {
           if (!node) return fallback;
           const c = node.getElementsByTagNameNS("*", "srgbClr")[0];
           if (c) return "#" + (attr(c, "val") || "FFFFFF");
           const scheme = node.getElementsByTagNameNS("*", "schemeClr")[0];
-          const map = {
-            tx1: "#000000",
-            dk1: "#000000",
-            lt1: "#FFFFFF",
-            bg1: "#FFFFFF",
-            tx2: "#44546A",
-            accent1: "#4472C4",
-            accent2: "#ED7D31",
-            accent3: "#A5A5A5",
-            accent4: "#FFC000",
-            accent5: "#5B9BD5",
-            accent6: "#70AD47",
-            hlink: "#0563C1",
-          };
-          return scheme ? map[attr(scheme, "val")] || fallback : fallback;
+          const map = { tx1:"#000000", dk1:"#000000", lt1:"#FFFFFF", bg1:"#FFFFFF",
+            tx2:"#44546A", accent1:"#4472C4", accent2:"#ED7D31", accent3:"#A5A5A5",
+            accent4:"#FFC000", accent5:"#5B9BD5", accent6:"#70AD47", hlink:"#0563C1" };
+          return scheme ? (map[attr(scheme, "val")] || fallback) : fallback;
         };
         const pres = await readXml("ppt/presentation.xml");
         const sz = pres && pres.getElementsByTagNameNS("*", "sldSz")[0];
-        const W = sz ? Math.max(320, Math.round(emu(attr(sz, "cx")))) : 1280;
-        const H = sz ? Math.max(180, Math.round(emu(attr(sz, "cy")))) : 720;
-        const names = Object.keys(zip.files)
-          .filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
-          .sort(
-            (a, b) =>
-              Number(a.match(/slide(\d+)/)[1]) -
-              Number(b.match(/slide(\d+)/)[1])
-          );
-        if (!names.length)
-          throw new Error("No slides found in this PowerPoint file");
+        const W = sz ? Math.max(320, Math.round(emu(attr(sz,"cx")))) : 1280;
+        const H = sz ? Math.max(180, Math.round(emu(attr(sz,"cy")))) : 720;
+        const names = Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+          .sort((a,b) => Number(a.match(/slide(\d+)/)[1])-Number(b.match(/slide(\d+)/)[1]));
+        if (!names.length) throw new Error("No slides found in this PowerPoint file");
         const p = mkP(file.name.replace(/\.pptx$/i, ""), "Blank");
-        p.w = W;
-        p.h = H;
-        p.slides = [];
-        for (let si = 0; si < names.length; si++) {
-          const path = names[si],
-            doc = await readXml(path);
+        p.w = W; p.h = H; p.slides = [];
+        for (let si=0; si<names.length; si++) {
+          const path = names[si], doc = await readXml(path);
           if (!doc) continue;
           const slide = { id: uid(), bg: null, els: [] };
-          const bgNode = doc.getElementsByTagNameNS("*", "bg")[0];
+          const bgNode = doc.getElementsByTagNameNS("*","bg")[0];
           if (bgNode) slide.bg = colorOf(bgNode, null);
-          const relPath = path.replace("slides/", "slides/_rels/") + ".rels";
+          const relPath = path.replace("slides/","slides/_rels/") + ".rels";
           const relDoc = await readXml(relPath);
           const rels = {};
-          if (relDoc)
-            [...relDoc.getElementsByTagNameNS("*", "Relationship")].forEach(
-              (r) => {
-                rels[attr(r, "Id")] = attr(r, "Target");
-              }
-            );
-          const tree = doc.getElementsByTagNameNS("*", "spTree")[0] || doc;
-          const shapes = [...tree.children].filter((n) =>
-            ["sp", "pic", "graphicFrame", "cxnSp"].includes(n.localName)
-          );
+          if (relDoc) [...relDoc.getElementsByTagNameNS("*","Relationship")].forEach(r => {
+            rels[attr(r,"Id")] = attr(r,"Target");
+          });
+          // Resolve relationship targets relative to ppt/slides/, including ../media paths.
+          const resolveTarget = (target) => {
+            if (!target) return null;
+            if (target.startsWith("/")) return target.replace(/^\/+/, "");
+            const parts = ["ppt", "slides"];
+            for (const part of target.split("/")) {
+              if (!part || part === ".") continue;
+              if (part === "..") parts.pop(); else parts.push(part);
+            }
+            return parts.join("/");
+          };
+          const tree = doc.getElementsByTagNameNS("*","spTree")[0] || doc;
+          // PowerPoint can nest objects inside groups, so collect supported descendants too.
+          const shapes = [...tree.querySelectorAll("sp,pic,graphicFrame,cxnSp")];
           for (const node of shapes) {
-            const xfrm =
-              node.getElementsByTagNameNS("*", "xfrm")[0] ||
-              node
-                .getElementsByTagNameNS("*", "spPr")[0]
-                ?.getElementsByTagNameNS("*", "xfrm")[0];
-            const off = xfrm?.getElementsByTagNameNS("*", "off")[0];
-            const ext = xfrm?.getElementsByTagNameNS("*", "ext")[0];
-            const x = emu(attr(off, "x")),
-              y = emu(attr(off, "y"));
-            const w = Math.max(12, emu(attr(ext, "cx"))),
-              h = Math.max(12, emu(attr(ext, "cy")));
+            const xfrm = node.getElementsByTagNameNS("*","xfrm")[0] ||
+              node.getElementsByTagNameNS("*","spPr")[0]?.getElementsByTagNameNS("*","xfrm")[0];
+            const off = xfrm?.getElementsByTagNameNS("*","off")[0];
+            const ext = xfrm?.getElementsByTagNameNS("*","ext")[0];
+            const x = emu(attr(off,"x")), y = emu(attr(off,"y"));
+            const w = Math.max(12, emu(attr(ext,"cx"))), h = Math.max(12, emu(attr(ext,"cy")));
             if (!ext || !off) continue;
             if (node.localName === "pic") {
-              const blip = node.getElementsByTagNameNS("*", "blip")[0];
-              const rid = blip && (attr(blip, "embed") || attr(blip, "link"));
-              let target = rels[rid];
-              if (target && !target.startsWith("/"))
-                target = "ppt/" + target.replace(/^(\.\.\/)+/, "");
-              else if (target) target = target.replace(/^\//, "");
+              const blip = node.getElementsByTagNameNS("*","blip")[0];
+              const rid = blip && (attr(blip,"embed") || attr(blip,"link"));
+              const target = resolveTarget(rels[rid]);
               const imgFile = target && zip.file(target);
               if (imgFile) {
                 const bytes = await imgFile.async("base64");
                 const extn = target.split(".").pop().toLowerCase();
-                const mime =
-                  {
-                    jpg: "image/jpeg",
-                    jpeg: "image/jpeg",
-                    png: "image/png",
-                    gif: "image/gif",
-                    svg: "image/svg+xml",
-                  }[extn] || "image/png";
-                slide.els.push({
-                  id: uid(),
-                  t: "img",
-                  x,
-                  y,
-                  w,
-                  h,
-                  src: `data:${mime};base64,${bytes}`,
-                  ov: {},
-                });
+                const mime = ({jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",svg:"image/svg+xml"})[extn] || "image/png";
+                slide.els.push({id:uid(),t:"img",x,y,w,h,src:`data:${mime};base64,${bytes}`,ov:{}});
               }
               continue;
             }
-            const paras = [...node.getElementsByTagNameNS("*", "p")].filter(
-              (q) => q.getElementsByTagNameNS("*", "t").length
-            );
+            const paras = [...node.getElementsByTagNameNS("*","p")].filter(q => q.getElementsByTagNameNS("*","t").length);
             if (paras.length) {
-              const text = paras
-                .map((par) =>
-                  [...par.getElementsByTagNameNS("*", "t")]
-                    .map((t) => t.textContent)
-                    .join("")
-                )
-                .join("\n");
-              const firstRun =
-                node.getElementsByTagNameNS("*", "rPr")[0] ||
-                node.getElementsByTagNameNS("*", "defRPr")[0];
-              const size = Number(attr(firstRun, "sz")) / 100 || 24;
-              const bold = attr(firstRun, "b") === "1";
-              const italic = attr(firstRun, "i") === "1";
-              const font = node.getElementsByTagNameNS("*", "latin")[0];
-              const fill = node.getElementsByTagNameNS("*", "solidFill")[0];
+              const text = paras.map(par => [...par.getElementsByTagNameNS("*","t")].map(t=>t.textContent).join("")).join("\n");
+              const firstRun = node.getElementsByTagNameNS("*","rPr")[0] || node.getElementsByTagNameNS("*","defRPr")[0];
+              const size = Number(attr(firstRun,"sz"))/100 || 24;
+              const bold = attr(firstRun,"b")==="1";
+              const italic = attr(firstRun,"i")==="1";
+              const font = node.getElementsByTagNameNS("*","latin")[0];
+              const fill = node.getElementsByTagNameNS("*","solidFill")[0];
               const color = colorOf(fill, "#222222");
-              const alignNode = node.getElementsByTagNameNS("*", "pPr")[0];
-              const algn = attr(alignNode, "algn");
-              const e = {
-                id: uid(),
-                t: si === 0 && slide.els.length === 0 ? "h" : "b",
-                x,
-                y,
-                w,
-                h,
-                text,
-                ov: {
-                  size: Math.max(10, Math.min(120, size * 1.333)),
-                  color,
-                  weight: bold ? 700 : 400,
-                  italic,
-                  align:
-                    algn === "ctr" ? "center" : algn === "r" ? "right" : "left",
-                  font: attr(font, "typeface") || undefined,
-                },
-              };
+              const alignNode = node.getElementsByTagNameNS("*","pPr")[0];
+              const algn = attr(alignNode,"algn");
+              const e = {id:uid(),t:si===0 && slide.els.length===0 ? "h":"b",x,y,w,h,text,ov:{
+                size:Math.max(10,Math.min(120,size*1.333)),color,weight:bold?700:400,italic,
+                align:algn==="ctr"?"center":algn==="r"?"right":"left",
+                font:attr(font,"typeface") || undefined
+              }};
               slide.els.push(e);
             } else {
-              const spPr = node.getElementsByTagNameNS("*", "spPr")[0];
-              const fill = spPr?.getElementsByTagNameNS("*", "solidFill")[0];
-              const geom = spPr?.getElementsByTagNameNS("*", "prstGeom")[0];
-              const preset = attr(geom, "prst");
-              const shapeMap = {
-                ellipse: "ellipse",
-                roundRect: "round",
-                triangle: "triangle",
-                diamond: "diamond",
-                star5: "star",
-                rightArrow: "arrow",
-              };
-              slide.els.push({
-                id: uid(),
-                t: "shape",
-                shape: shapeMap[preset] || "rect",
-                x,
-                y,
-                w,
-                h,
-                fill: colorOf(fill, "#D9E2F3"),
-                ov: {},
-              });
+              const spPr = node.getElementsByTagNameNS("*","spPr")[0];
+              const fill = spPr?.getElementsByTagNameNS("*","solidFill")[0];
+              const geom = spPr?.getElementsByTagNameNS("*","prstGeom")[0];
+              const preset = attr(geom,"prst");
+              const shapeMap = {ellipse:"ellipse",roundRect:"round",triangle:"triangle",diamond:"diamond",star5:"star",rightArrow:"arrow"};
+              slide.els.push({id:uid(),t:"shape",shape:shapeMap[preset]||"rect",x,y,w,h,fill:colorOf(fill,"#D9E2F3"),ov:{}});
             }
           }
           p.slides.push(slide);
         }
         if (!p.slides.length) throw new Error("No readable slides found");
-        const firstText = p.slides[0].els.find((e) => e.text && e.text.trim());
-        if (firstText) p.title = firstText.text.split("\n")[0].slice(0, 80);
+        const firstText = p.slides[0].els.find(e=>e.text && e.text.trim());
+        if (firstText) p.title = firstText.text.split("\n")[0].slice(0,80);
         return p;
       }
       $("imp").onchange = async (ev) => {
         const f = ev.target.files[0];
         ev.target.value = "";
         if (!f) return;
+        const isPptx = /\.pptx$/i.test(f.name) || f.type === "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         try {
-          if (/\.pptx$/i.test(f.name)) {
-            toast("Opening PowerPoint file…");
+          if (isPptx) {
+            toast("Reading PowerPoint file…");
             const p = await importPptx(f);
+            if (!p || !Array.isArray(p.slides) || !p.slides.length) throw new Error("No slides could be read from this file");
             start(p);
-            toast("PowerPoint imported. Check slide formatting and images.");
+            toast(`Opened ${p.slides.length} PowerPoint slides. You can now edit them.`);
           } else {
             const raw = await f.text();
             const p = JSON.parse(raw);
-            if (!p.slides || !p.theme)
-              throw new Error("Invalid SlideCraft JSON");
+            if (!p.slides || !p.theme) throw new Error("This is not a SlideCraft JSON file");
             p.id = uid();
             start(p);
           }
         } catch (e) {
-          console.error(e);
-          toast(
-            /\.pptx$/i.test(f.name)
-              ? "Could not open this PPTX file"
-              : "Not a valid SlideCraft file"
-          );
+          console.error("SlideCraft file import error:", e);
+          toast(isPptx ? `PPTX import failed: ${(e && e.message) || "unsupported file"}` : `Open failed: ${(e && e.message) || "invalid file"}`);
         }
       };
 
